@@ -2,17 +2,35 @@ import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { categoryFromRow, demandFromRow, itemFromRow, type AttachmentRole, type Demand, type ItemFeedback } from "./model";
 
+const PAGE_SIZE = 1000;
+
+type PageResult<T> = {
+  data: T[] | null;
+  error: { message: string } | null;
+};
+
+async function selectAll<T>(page: (from: number, to: number) => PromiseLike<PageResult<T>>): Promise<PageResult<T>> {
+  const data: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const result = await page(from, from + PAGE_SIZE - 1);
+    if (result.error) return { data: null, error: result.error };
+    const rows = result.data ?? [];
+    data.push(...rows);
+    if (rows.length < PAGE_SIZE) return { data, error: null };
+  }
+}
+
 export const getDemands = cache(async (): Promise<Demand[]> => {
   const supabase = await createClient();
   const [demandResult, categoryResult, itemResult, attachmentResult, joinResult, linkResult, annotationResult, feedbackResult] = await Promise.all([
-    supabase.from("adjustment_demands").select("*").order("source_order"),
-    supabase.from("adjustment_categories").select("*").order("name"),
-    supabase.from("adjustment_items").select("*").order("sort_order"),
-    supabase.from("adjustment_attachments").select("*"),
-    supabase.from("adjustment_item_attachments").select("*"),
-    supabase.from("adjustment_links").select("*"),
-    supabase.from("adjustment_annotations").select("*").order("span_index"),
-    supabase.from("adjustment_item_feedback").select("*").order("created_at", { ascending: true }),
+    selectAll((from, to) => supabase.from("adjustment_demands").select("*").order("source_order").order("id").range(from, to)),
+    selectAll((from, to) => supabase.from("adjustment_categories").select("*").order("name").order("id").range(from, to)),
+    selectAll((from, to) => supabase.from("adjustment_items").select("*").order("sort_order").order("id").range(from, to)),
+    selectAll((from, to) => supabase.from("adjustment_attachments").select("*").order("id").range(from, to)),
+    selectAll((from, to) => supabase.from("adjustment_item_attachments").select("*").order("id").range(from, to)),
+    selectAll((from, to) => supabase.from("adjustment_links").select("*").order("id").range(from, to)),
+    selectAll((from, to) => supabase.from("adjustment_annotations").select("*").order("span_index").order("id").range(from, to)),
+    selectAll((from, to) => supabase.from("adjustment_item_feedback").select("*").order("created_at", { ascending: true }).order("id").range(from, to)),
   ]);
   const failed = [demandResult, categoryResult, itemResult, attachmentResult, joinResult, linkResult, annotationResult, feedbackResult].find((result) => result.error);
   if (failed?.error) throw new Error(`Não foi possível carregar as demandas: ${failed.error.message}`);
